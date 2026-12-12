@@ -11,6 +11,7 @@
  * - article: a long document, most of it below the viewport
  * - dense: a grid of small links that all fit in the viewport
  * - app: nested components with shadow roots, forms, and hidden controls
+ * - sheet: a spreadsheet of controls, 20 per row, with 36 rows in the viewport
  */
 
 const ARTICLE_UNIT = {
@@ -37,6 +38,40 @@ const DENSE_STYLE = `
   <style>
     body { margin: 0; display: flex; flex-wrap: wrap; align-content: flex-start; }
     .cell { display: block; width: 24px; height: 14px; font: 8px/14px sans-serif; overflow: hidden; }
+  </style>`;
+
+/**
+ * Cells cycle through the kinds of control,
+ * so each kind of target takes its share of the scan.
+ */
+const SHEET_CELLS = [
+  (i) => `<a href="#${i}">${i}</a>`,
+  (i) => `<button>${i}</button>`,
+  () => `<input type="checkbox">`,
+  (i) => `<input value="${i}">`,
+  (i) => `<div role="button">${i}</div>`,
+  (i) => `<span tabindex="0">${i}</span>`,
+];
+
+const SHEET_COLUMNS = 20;
+
+const SHEET_UNIT = {
+  elements: SHEET_COLUMNS + 1,
+  html: (row) => {
+    let html = `<div class="row">`;
+    for (let column = 0; column < SHEET_COLUMNS; column++) {
+      const i = row * SHEET_COLUMNS + column;
+      html += SHEET_CELLS[i % SHEET_CELLS.length](i);
+    }
+    return `${html}</div>`;
+  },
+};
+
+const SHEET_STYLE = `
+  <style>
+    body { margin: 0; }
+    .row { display: grid; grid-template-columns: repeat(${SHEET_COLUMNS}, 1fr); height: 20px; }
+    .row > * { box-sizing: border-box; height: 20px; min-width: 0; margin: 0; font: 10px sans-serif; overflow: hidden; }
   </style>`;
 
 const APP_UNIT = {
@@ -86,6 +121,8 @@ export function page(kind, size) {
       return { head: DENSE_STYLE, body: repeat(DENSE_UNIT, size) };
     case "app":
       return { head: APP_SCRIPT, body: repeat(APP_UNIT, size) };
+    case "sheet":
+      return { head: SHEET_STYLE, body: repeat(SHEET_UNIT, size) };
     default:
       throw new Error(`Unknown page kind: ${kind}`);
   }
@@ -94,6 +131,8 @@ export function page(kind, size) {
 /**
  * The dense grid holds about 2,700 cells at 1280x720,
  * so larger dense pages only add elements below the viewport.
+ *
+ * The sheet has 10,000 targets, and 720 of them are in the viewport.
  */
 export const SCENARIOS = [
   ["article", 1_000],
@@ -103,4 +142,5 @@ export const SCENARIOS = [
   ["dense", 2_500],
   ["app", 1_000],
   ["app", 10_000],
+  ["sheet", 10_500],
 ];
