@@ -74,7 +74,11 @@ function isInteractive(element) {
   const role = element.getAttribute("role");
   if (role && INTERACTIVE_ROLES.has(role.trim().toLowerCase())) return true;
 
-  if (element.isContentEditable) return true;
+  // `isContentEditable` is inherited, so only the editing host is a target;
+  // otherwise every token in a code editor gets its own hint.
+  if (element.isContentEditable) {
+    return !element.parentElement?.isContentEditable;
+  }
   if (element.hasAttribute("onclick")) return true;
 
   switch (element.tagName.toLowerCase()) {
@@ -211,19 +215,36 @@ function getAllElements(root, collected = []) {
 }
 
 /**
+ * The on-screen rect for an element, or null if the user can't get at it.
+ */
+function getReachableRect(element) {
+  const rect = getVisibleRect(element);
+  return rect && isReachable(element, rect) ? rect : null;
+}
+
+/**
  * Every visible, reachable, interactive element, in document order.
  */
 function findTargets() {
   const targets = [];
 
   for (const element of getAllElements(document.documentElement)) {
-    if (!isInteractive(element)) continue;
+    if (isInteractive(element)) {
+      const rect = getReachableRect(element);
+      if (rect) targets.push({ element, rect });
+      continue;
+    }
 
-    const rect = getVisibleRect(element);
-    if (!rect) continue;
-    if (!isReachable(element, rect)) continue;
+    // Custom switches and checkboxes hide the real control and style its
+    // label instead, so the label's box stands in for the control's. Going
+    // from label to control, because `control.labels` scans the whole
+    // document and would make this loop quadratic.
+    const control = element.control;
+    if (!control || !isInteractive(control)) continue;
+    if (getReachableRect(control)) continue;
 
-    targets.push({ element, rect });
+    const rect = getReachableRect(element);
+    if (rect) targets.push({ element: control, rect });
   }
 
   return targets;
@@ -314,7 +335,6 @@ const MARKER_STYLES = `
     padding: 3px 4px 2px;
     text-transform: uppercase;
     white-space: nowrap;
-    z-index: 10;
   }
   .typed {
     color: #ebebff;
@@ -341,7 +361,23 @@ const BADGE_STYLES = `
     pointer-events: none;
     text-transform: uppercase;
     white-space: nowrap;
-    z-index: 2147483647;
+  }
+  .spinner {
+    animation: spin 0.6s linear infinite;
+    border: 2px solid rgba(251, 251, 251, 0.35);
+    border-radius: 50%;
+    border-top-color: #fbfbfb;
+    box-sizing: border-box;
+    display: block;
+    height: 12px;
+    width: 12px;
+  }
+  /* Transform-only, so the compositor keeps it turning while the main thread
+     is busy finding targets. */
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
   }
 `;
 
@@ -351,7 +387,7 @@ const BADGE_DURATION = 1000;
 /**
  * Badge: names the command just run, in the bottom-right corner.
  *
- * Same closed-shadow-root isolation as the hint markers.
+ * Same closed-shadow-root, top-layer isolation as the hint markers.
  */
 const Badge = {
   host: null,
@@ -359,8 +395,8 @@ const Badge = {
   timer: null,
 
   /**
-   * Show `text`. With `hold`, it stays until `hide()` is called; otherwise it
-   * fades after `BADGE_DURATION`.
+   * Show `text`, or a spinner when there is none yet. With `hold`, it stays
+   * until `hide()` is called; otherwise it fades after `BADGE_DURATION`.
    */
   show(text, { hold = false } = {}) {
     clearTimeout(this.timer);
@@ -368,7 +404,8 @@ const Badge = {
 
     if (!this.host) {
       this.host = document.createElement("div");
-      this.host.style.cssText = "all: initial; position: static;";
+      this.host.style.cssText = "all: initial;";
+      this.host.popover = "manual";
       const shadow = this.host.attachShadow({ mode: "closed" });
 
       const style = document.createElement("style");
@@ -380,9 +417,17 @@ const Badge = {
       shadow.append(style, this.label);
     }
 
-    this.label.textContent = text;
-    // Re-append so the badge sits above anything the page added since.
+    if (text === null) {
+      const spinner = document.createElement("span");
+      spinner.className = "spinner";
+      this.label.replaceChildren(spinner);
+    } else {
+      this.label.textContent = text;
+    }
+    // Re-inserting closes the popover, so showing it again puts the badge
+    // back on top of anything that entered the top layer since.
     document.documentElement.append(this.host);
+    this.host.showPopover();
 
     if (!hold) {
       this.timer = setTimeout(() => this.hide(), BADGE_DURATION);
@@ -421,7 +466,10 @@ const HintMode = {
 
     this.host = document.createElement("div");
     // The host itself must not intercept clicks or shift layout.
-    this.host.style.cssText = "all: initial; position: static;";
+    this.host.style.cssText = "all: initial;";
+    // The top layer is the only place no page z-index can paint over.
+    // "manual" leaves the page's own popovers (open menus) alone.
+    this.host.popover = "manual";
     const shadow = this.host.attachShadow({ mode: "closed" });
 
     const style = document.createElement("style");
@@ -443,6 +491,7 @@ const HintMode = {
     });
 
     document.documentElement.append(this.host);
+    this.host.showPopover();
 
     window.addEventListener("keydown", onHintKeyDown, true);
     // Markers are positioned against the viewport, so any scroll or resize
@@ -621,12 +670,14 @@ function scrollToEdge(edge) {
  * reported by `event.key`, so `G` means shift+g).
  *
  * `run` returns false when the command had nothing to do, in which case no
- * badge is shown.
+ * badge is shown. A `slow` command blocks the main thread for long enough that
+ * the badge spins until it's done.
  */
 const COMMANDS = {
   f: {
     label: "Jump",
     hold: true,
+    slow: true,
     run: () => HintMode.enter(),
   },
   gg: {
@@ -681,8 +732,19 @@ const Sequence = {
   },
 };
 
+function execute(command) {
+  if (command.run() === false) {
+    Badge.hide();
+    return;
+  }
+  Badge.show(command.label, { hold: command.hold });
+}
+
+// A slow command waiting for its spinner to paint.
+let pending = false;
+
 function onKeyDown(event) {
-  if (HintMode.active) return;
+  if (HintMode.active || pending) return;
   if (event.repeat) return;
   if (event.ctrlKey || event.altKey || event.metaKey) return;
   // Modifier and navigation keys aren't part of any sequence; ignore them
@@ -700,8 +762,21 @@ function onKeyDown(event) {
   event.preventDefault();
   event.stopImmediatePropagation();
 
-  if (command.run() === false) return;
-  Badge.show(command.label, { hold: command.hold });
+  if (!command.slow) {
+    execute(command);
+    return;
+  }
+
+  pending = true;
+  Badge.show(null, { hold: true });
+  // The timeout lands after the frame's paint; running any sooner would block
+  // the main thread before the spinner ever reached the screen.
+  requestAnimationFrame(() =>
+    setTimeout(() => {
+      pending = false;
+      execute(command);
+    }),
+  );
 }
 
 window.addEventListener("keydown", onKeyDown, true);
