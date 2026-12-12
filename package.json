@@ -8,9 +8,13 @@
   "scripts": {
     "format": "prettier --write .",
     "lint": "pnpm dlx web-ext lint --source-dir=src",
-    "package": "mkdir -p artifacts && rm -f artifacts/lightspeed.ff.zip && cd src && zip -qr -FS ../artifacts/lightspeed.ff.zip . -x '.*'"
+    "package": "mkdir -p artifacts && rm -f artifacts/lightspeed.ff.zip && cd src && zip -qr -FS ../artifacts/lightspeed.ff.zip . -x '.*'",
+    "test": "playwright test",
+    "bench": "node bench/run.js"
   },
   "devDependencies": {
+    "@playwright/test": "1.66.0",
     "prettier": "^3.9.6"
-  }
+  },
+  "type": "module"
 }
