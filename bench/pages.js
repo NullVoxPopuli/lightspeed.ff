@@ -55,13 +55,31 @@ const SHEET_CELLS = [
 
 const SHEET_COLUMNS = 20;
 
+/**
+ * Each cell wraps its control in nested wrappers,
+ * and holds decoration that is not interactive,
+ * like the markup of a framework-built data grid.
+ *
+ * A cell is 50 elements:
+ * - 1 cell
+ * - 10 wrappers
+ * - 1 control
+ * - 1 decoration box with 37 icons
+ */
+const SHEET_WRAPPERS = 10;
+const SHEET_ICONS = 37;
+
+const SHEET_OPEN = "<div>".repeat(SHEET_WRAPPERS);
+const SHEET_CLOSE = "</div>".repeat(SHEET_WRAPPERS);
+const SHEET_DECORATION = `<span class="deco">${"<i></i>".repeat(SHEET_ICONS)}</span>`;
+
 const SHEET_UNIT = {
-  elements: SHEET_COLUMNS + 1,
+  elements: SHEET_COLUMNS * (SHEET_WRAPPERS + SHEET_ICONS + 3) + 1,
   html: (row) => {
     let html = `<div class="row">`;
     for (let column = 0; column < SHEET_COLUMNS; column++) {
       const i = row * SHEET_COLUMNS + column;
-      html += SHEET_CELLS[i % SHEET_CELLS.length](i);
+      html += `<div class="cell">${SHEET_OPEN}${SHEET_CELLS[i % SHEET_CELLS.length](i)}${SHEET_CLOSE}${SHEET_DECORATION}</div>`;
     }
     return `${html}</div>`;
   },
@@ -71,7 +89,10 @@ const SHEET_STYLE = `
   <style>
     body { margin: 0; }
     .row { display: grid; grid-template-columns: repeat(${SHEET_COLUMNS}, 1fr); height: 20px; }
-    .row > * { box-sizing: border-box; height: 20px; min-width: 0; margin: 0; font: 10px sans-serif; overflow: hidden; }
+    .cell { position: relative; height: 20px; min-width: 0; overflow: hidden; }
+    .cell div { height: 100%; }
+    .cell div > :not(div) { box-sizing: border-box; display: block; width: 100%; height: 20px; margin: 0; font: 10px sans-serif; overflow: hidden; }
+    .deco { position: absolute; width: 0; height: 0; overflow: hidden; }
   </style>`;
 
 const APP_UNIT = {
@@ -132,7 +153,8 @@ export function page(kind, size) {
  * The dense grid holds about 2,700 cells at 1280x720,
  * so larger dense pages only add elements below the viewport.
  *
- * The sheet has 10,000 targets, and 720 of them are in the viewport.
+ * The sheet has about 500,000 elements and 10,000 targets.
+ * 720 of the targets are in the viewport.
  */
 export const SCENARIOS = [
   ["article", 1_000],
@@ -142,5 +164,5 @@ export const SCENARIOS = [
   ["dense", 2_500],
   ["app", 1_000],
   ["app", 10_000],
-  ["sheet", 10_500],
+  ["sheet", 500_000],
 ];
