@@ -440,23 +440,6 @@ const BADGE_STYLES = `
     text-transform: uppercase;
     white-space: nowrap;
   }
-  .spinner {
-    animation: spin 0.6s linear infinite;
-    border: 2px solid rgba(251, 251, 251, 0.35);
-    border-radius: 50%;
-    border-top-color: #fbfbfb;
-    box-sizing: border-box;
-    display: block;
-    height: 12px;
-    width: 12px;
-  }
-  /* Transform-only, so the compositor keeps it turning while the main thread
-     is busy finding targets. */
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
 `;
 
 // How long a command's badge stays on screen once the command has finished.
@@ -473,8 +456,8 @@ const Badge = {
   timer: null,
 
   /**
-   * Show `text`, or a spinner when there is none yet. With `hold`, it stays
-   * until `hide()` is called; otherwise it fades after `BADGE_DURATION`.
+   * Show `text`. With `hold`, it stays until `hide()` is called;
+   * otherwise it fades after `BADGE_DURATION`.
    */
   show(text, { hold = false } = {}) {
     clearTimeout(this.timer);
@@ -495,13 +478,7 @@ const Badge = {
       shadow.append(style, this.label);
     }
 
-    if (text === null) {
-      const spinner = document.createElement("span");
-      spinner.className = "spinner";
-      this.label.replaceChildren(spinner);
-    } else {
-      this.label.textContent = text;
-    }
+    this.label.textContent = text;
     // Re-inserting closes the popover, so showing it again puts the badge
     // back on top of anything that entered the top layer since.
     document.documentElement.append(this.host);
@@ -748,14 +725,12 @@ function scrollToEdge(edge) {
  * reported by `event.key`, so `G` means shift+g).
  *
  * `run` returns false when the command had nothing to do, in which case no
- * badge is shown. A `slow` command blocks the main thread for long enough that
- * the badge spins until it's done.
+ * badge is shown.
  */
 const COMMANDS = {
   f: {
     label: "Jump",
     hold: true,
-    slow: true,
     run: () => HintMode.enter(),
   },
   gg: {
@@ -818,11 +793,8 @@ function execute(command) {
   Badge.show(command.label, { hold: command.hold });
 }
 
-// A slow command waiting for its spinner to paint.
-let pending = false;
-
 function onKeyDown(event) {
-  if (HintMode.active || pending) return;
+  if (HintMode.active) return;
   if (event.repeat) return;
   if (event.ctrlKey || event.altKey || event.metaKey) return;
   // Modifier and navigation keys aren't part of any sequence; ignore them
@@ -840,21 +812,13 @@ function onKeyDown(event) {
   event.preventDefault();
   event.stopImmediatePropagation();
 
-  if (!command.slow) {
-    execute(command);
-    return;
-  }
-
-  pending = true;
-  Badge.show(null, { hold: true });
-  // The timeout lands after the frame's paint; running any sooner would block
-  // the main thread before the spinner ever reached the screen.
-  requestAnimationFrame(() =>
-    setTimeout(() => {
-      pending = false;
-      execute(command);
-    }),
-  );
+  /**
+   * Hint mode runs inside this keydown,
+   * so its markers paint in the next frame.
+   *
+   * A spinner before the scan would cost a whole frame on every page.
+   */
+  execute(command);
 }
 
 window.addEventListener("keydown", onKeyDown, true);
