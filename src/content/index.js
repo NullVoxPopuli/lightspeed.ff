@@ -538,11 +538,14 @@ const HintMode = {
       marker.className = "marker";
       marker.style.left = `${rect.left}px`;
       marker.style.top = `${rect.top}px`;
+      /**
+       * Nothing is typed yet, so plain text draws the hint.
+       * `render` adds a span for each character only once the user types.
+       */
+      marker.textContent = hints[index];
       shadow.append(marker);
 
-      const hint = { element, hint: hints[index], marker };
-      this.render(hint);
-      return hint;
+      return { element, hint: hints[index], marker };
     });
 
     document.documentElement.append(this.host);
