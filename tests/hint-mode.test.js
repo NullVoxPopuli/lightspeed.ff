@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { badge, hints, jump, settle, steps, visit } from "./helpers.js";
+import { badge, hints, jump, steps, visit } from "./helpers.js";
 
 const THREE_BUTTONS = `
   <button id="one">one</button>
@@ -133,7 +133,6 @@ test("f does nothing while typing into an input", async ({ page }) => {
   await page.locator("#name").focus();
 
   await page.keyboard.type("f");
-  await settle(page);
 
   expect(await hints(page)).toEqual([]);
   await expect(page.locator("#name")).toHaveValue("f");
@@ -156,7 +155,6 @@ test("f does nothing while typing into an input in a shadow root", async ({
   await page.locator("#inner").focus();
 
   await page.keyboard.type("f");
-  await settle(page);
 
   expect(await hints(page)).toEqual([]);
   await expect(page.locator("#inner")).toHaveValue("f");
@@ -166,7 +164,6 @@ test("f does nothing with a modifier held", async ({ page }) => {
   await visit(page, THREE_BUTTONS);
 
   await page.keyboard.press("Alt+f");
-  await settle(page);
 
   expect(await hints(page)).toEqual([]);
 });
