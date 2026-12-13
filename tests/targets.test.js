@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { badge, hints, jump, settle, visit } from "./helpers.js";
+import { badge, hints, jump, visit } from "./helpers.js";
 
 /**
  * Each case is a page with exactly one element that must get a hint,
@@ -41,6 +41,11 @@ const NOT_TARGETS = {
   "a tabindex=-1 element": `<div tabindex="-1">skip</div>`,
   "a button below the viewport": `<div style="height: 2000px"></div><button>go</button>`,
   "a button right of the viewport": `<button style="position: absolute; left: 2000px">go</button>`,
+  "a button above the viewport, with a fixed child inside it": `
+    <div role="button" style="position: absolute; top: -200px; width: 100px; height: 40px">
+      <span style="position: fixed; top: 100px; left: 0; width: 50px; height: 20px; background: red"></span>
+    </div>
+  `,
   "a 2px wide button": `<button style="width: 2px; padding: 0; border: 0">go</button>`,
   "a button covered by another element": `
     <button style="position: absolute; top: 0; left: 0; width: 100px; height: 40px">go</button>
@@ -126,7 +131,6 @@ test("gives every target a unique hint on a large page", async ({ page }) => {
 test("does not start hint mode on a page with no targets", async ({ page }) => {
   await visit(page, `<p>nothing to do here</p>`);
   await page.keyboard.press("f");
-  await settle(page);
 
   expect(await hints(page)).toEqual([]);
   expect(await badge(page)).toBe(null);
