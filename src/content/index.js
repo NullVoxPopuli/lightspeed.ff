@@ -64,9 +64,7 @@ const BUTTON_INPUT_TYPES = new Set([
  * left out: they need a false-positive pass to stay usable, and they go stale.
  */
 function isInteractive(element) {
-  // Explicitly inert or disabled subtrees are never targets.
   if (element.disabled) return false;
-  if (element.closest("[inert]")) return false;
 
   const ariaDisabled = element.getAttribute("aria-disabled");
   if (ariaDisabled === "" || ariaDisabled === "true") return false;
@@ -109,6 +107,42 @@ function isInteractive(element) {
 }
 
 /**
+ * Tags that can make an element a target without any attribute.
+ */
+const CANDIDATE_TAGS = new Set([
+  "a",
+  "audio",
+  "button",
+  "input",
+  "label",
+  "select",
+  "summary",
+  "textarea",
+  "video",
+]);
+
+/**
+ * A cheap first pass over every element of the page.
+ *
+ * It accepts every element that `isInteractive` can accept,
+ * and every label, which can stand in for a hidden control.
+ *
+ * Most elements of a page are plain wrappers,
+ * and this check rejects them without a walk up the tree.
+ */
+function isCandidate(element) {
+  if (CANDIDATE_TAGS.has(element.localName)) return true;
+  if (!element.hasAttributes()) return false;
+
+  return (
+    element.hasAttribute("role") ||
+    element.hasAttribute("tabindex") ||
+    element.hasAttribute("onclick") ||
+    element.hasAttribute("contenteditable")
+  );
+}
+
+/**
  * Clip a rect to the viewport, returning null if nothing meaningful is left.
  */
 function cropToViewport(rect) {
@@ -136,6 +170,24 @@ function cropToViewport(rect) {
  * against, so there's no scroll-offset bookkeeping to get wrong.
  */
 function getVisibleRect(element) {
+  /**
+   * A box outside the viewport rules out every client rect inside it.
+   *
+   * This check needs no style lookup,
+   * so it runs before the costly checks.
+   *
+   * A box with no area goes on to the checks below,
+   * because its floated or positioned children can still show.
+   */
+  const bounds = element.getBoundingClientRect();
+  const hasArea = bounds.width > 0 && bounds.height > 0;
+  const outside =
+    bounds.bottom <= 0 ||
+    bounds.right <= 0 ||
+    bounds.top >= window.innerHeight ||
+    bounds.left >= window.innerWidth;
+  if (hasArea && outside) return null;
+
   const style = window.getComputedStyle(element);
   if (style.visibility !== "visible" || style.display === "none") return null;
   if (style.opacity === "0") return null;
@@ -204,22 +256,61 @@ function isReachable(element, rect) {
 }
 
 /**
- * Every element in the document, descending through open shadow roots.
- */
-function getAllElements(root, collected = []) {
-  for (const element of root.querySelectorAll("*")) {
-    collected.push(element);
-    if (element.shadowRoot) getAllElements(element.shadowRoot, collected);
-  }
-  return collected;
-}
-
-/**
  * The on-screen rect for an element, or null if the user can't get at it.
+ *
+ * The checks run from cheap to costly:
+ * - position against the viewport
+ * - computed style
+ * - inert ancestors
+ * - hit tests
  */
 function getReachableRect(element) {
   const rect = getVisibleRect(element);
-  return rect && isReachable(element, rect) ? rect : null;
+  if (!rect) return null;
+  if (element.closest("[inert]")) return null;
+  return isReachable(element, rect) ? rect : null;
+}
+
+/**
+ * Add the target for one candidate, if it has one.
+ */
+function addTarget(element, targets) {
+  if (isInteractive(element)) {
+    const rect = getReachableRect(element);
+    if (rect) targets.push({ element, rect });
+    return;
+  }
+
+  /**
+   * Custom switches and checkboxes hide the real control
+   * and style its label instead,
+   * so the label's box stands in for the control's.
+   *
+   * The lookup goes from label to control,
+   * because `control.labels` scans the whole document.
+   */
+  const control = element.control;
+  if (!control || !isInteractive(control)) return;
+  if (getReachableRect(control)) return;
+
+  const rect = getReachableRect(element);
+  if (rect) targets.push({ element: control, rect });
+}
+
+/**
+ * Visit every element in `elements`, descending through open shadow roots.
+ *
+ * The loop reads the collection in place,
+ * because a copy of 500,000 elements costs more than the scan.
+ */
+function collectTargets(elements, targets) {
+  for (let i = 0; i < elements.length; i++) {
+    const element = elements[i];
+    if (isCandidate(element)) addTarget(element, targets);
+
+    const shadowRoot = element.shadowRoot;
+    if (shadowRoot) collectTargets(shadowRoot.querySelectorAll("*"), targets);
+  }
 }
 
 /**
@@ -227,26 +318,13 @@ function getReachableRect(element) {
  */
 function findTargets() {
   const targets = [];
-
-  for (const element of getAllElements(document.documentElement)) {
-    if (isInteractive(element)) {
-      const rect = getReachableRect(element);
-      if (rect) targets.push({ element, rect });
-      continue;
-    }
-
-    // Custom switches and checkboxes hide the real control and style its
-    // label instead, so the label's box stands in for the control's. Going
-    // from label to control, because `control.labels` scans the whole
-    // document and would make this loop quadratic.
-    const control = element.control;
-    if (!control || !isInteractive(control)) continue;
-    if (getReachableRect(control)) continue;
-
-    const rect = getReachableRect(element);
-    if (rect) targets.push({ element: control, rect });
-  }
-
+  /**
+   * The document has a cached collection of all its elements,
+   * which is faster to read than a new `querySelectorAll` list.
+   *
+   * Shadow roots have no such collection.
+   */
+  collectTargets(document.getElementsByTagName("*"), targets);
   return targets;
 }
 
