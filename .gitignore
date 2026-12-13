@@ -9,3 +9,5 @@ jscoverage.json
 tags
 .cake_task_cache
 artifacts
+test-results
+playwright-report
