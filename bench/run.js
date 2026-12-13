@@ -11,6 +11,7 @@
  * - find: `findTargets()`, the scan of the page
  * - enter: `HintMode.enter()`, the scan plus the markers
  * - layout: `HintMode.enter()` plus the style and layout of the markers
+ * - draw: from the `f` keydown to the first frame that shows the markers
  *
  * Compare runs from the same machine only.
  */
@@ -100,6 +101,62 @@ async function measure({ samples, warmup }) {
   };
 }
 
+/**
+ * Runs before the content script,
+ * so this listener sees the `f` keydown before the content script stops it.
+ */
+function recordKeyTime() {
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      window.keyTime = event.timeStamp;
+    },
+    true,
+  );
+}
+
+/**
+ * Resolves after the first paint that shows the markers.
+ *
+ * A timeout from inside an animation frame runs after that frame paints.
+ */
+function watchDraw() {
+  window.draw = new Promise((resolve) => {
+    const observer = new MutationObserver(() => {
+      if (!HintMode.active) return;
+      observer.disconnect();
+      requestAnimationFrame(() =>
+        setTimeout(() => resolve(performance.now() - window.keyTime)),
+      );
+    });
+    observer.observe(document.documentElement, { childList: true });
+  });
+}
+
+/**
+ * Presses real keys, so the timing holds the whole path of the `f` key.
+ */
+async function measureDraw(tab, { samples, warmup }) {
+  const draw = [];
+
+  for (let i = 0; i < warmup + samples; i++) {
+    await tab.evaluate(watchDraw);
+    await tab.keyboard.press("f");
+    const time = await tab.evaluate(() => window.draw);
+    await tab.keyboard.press("Escape");
+    await tab.evaluate(
+      () =>
+        new Promise((resolve) =>
+          requestAnimationFrame(() => setTimeout(resolve)),
+        ),
+    );
+
+    if (i >= warmup) draw.push(time);
+  }
+
+  return draw;
+}
+
 function stats(times) {
   const sorted = times.slice().sort((a, b) => a - b);
   const at = (q) =>
@@ -114,10 +171,12 @@ for (const [kind, size] of SCENARIOS) {
   if (args.filter && !name.includes(args.filter)) continue;
 
   const tab = await context.newPage();
+  await tab.addInitScript(recordKeyTime);
   const { head, body } = makePage(kind, size);
   await load(tab, body, { head });
 
   const raw = await tab.evaluate(measure, { samples: SAMPLES, warmup: WARMUP });
+  const draw = await measureDraw(tab, { samples: SAMPLES, warmup: WARMUP });
   await tab.close();
 
   results[name] = {
@@ -126,6 +185,7 @@ for (const [kind, size] of SCENARIOS) {
     find: stats(raw.find),
     enter: stats(raw.enter),
     layout: stats(raw.layout),
+    draw: stats(draw),
   };
 
   process.stderr.write(`done ${name}\n`);
@@ -159,6 +219,7 @@ for (const name of Object.keys(results)) {
     "find ms": cell(name, "find"),
     "enter ms": cell(name, "enter"),
     "layout ms": cell(name, "layout"),
+    "draw ms": cell(name, "draw"),
   });
 }
 
