@@ -68,6 +68,31 @@ export function hints(page) {
 }
 
 /**
+ * The label and viewport position of each hint on screen.
+ */
+export function markers(page) {
+  return page.evaluate(() => {
+    const found = [];
+
+    for (const host of document.querySelectorAll("[popover]")) {
+      if (!host.shadowRoot) continue;
+
+      for (const marker of host.shadowRoot.querySelectorAll(".marker")) {
+        if (marker.style.display === "none") continue;
+        const rect = marker.getBoundingClientRect();
+        found.push({
+          label: marker.textContent,
+          left: rect.left,
+          top: rect.top,
+        });
+      }
+    }
+
+    return found;
+  });
+}
+
+/**
  * The text of the command badge, or null when no badge shows.
  */
 export function badge(page) {
