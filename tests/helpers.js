@@ -87,16 +87,3 @@ export async function jump(page) {
   await page.keyboard.press("f");
   await expect.poll(() => badge(page)).toBe("Jump");
 }
-
-/**
- * Wait until a slow command had its frame and its timeout,
- * which is when the content script runs it.
- */
-export function settle(page) {
-  return page.evaluate(
-    () =>
-      new Promise((resolve) =>
-        requestAnimationFrame(() => setTimeout(() => setTimeout(resolve))),
-      ),
-  );
-}

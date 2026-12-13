@@ -64,9 +64,7 @@ const BUTTON_INPUT_TYPES = new Set([
  * left out: they need a false-positive pass to stay usable, and they go stale.
  */
 function isInteractive(element) {
-  // Explicitly inert or disabled subtrees are never targets.
   if (element.disabled) return false;
-  if (element.closest("[inert]")) return false;
 
   const ariaDisabled = element.getAttribute("aria-disabled");
   if (ariaDisabled === "" || ariaDisabled === "true") return false;
@@ -109,6 +107,42 @@ function isInteractive(element) {
 }
 
 /**
+ * Tags that can make an element a target without any attribute.
+ */
+const CANDIDATE_TAGS = new Set([
+  "a",
+  "audio",
+  "button",
+  "input",
+  "label",
+  "select",
+  "summary",
+  "textarea",
+  "video",
+]);
+
+/**
+ * A cheap first pass over every element of the page.
+ *
+ * It accepts every element that `isInteractive` can accept,
+ * and every label, which can stand in for a hidden control.
+ *
+ * Most elements of a page are plain wrappers,
+ * and this check rejects them without a walk up the tree.
+ */
+function isCandidate(element) {
+  if (CANDIDATE_TAGS.has(element.localName)) return true;
+  if (!element.hasAttributes()) return false;
+
+  return (
+    element.hasAttribute("role") ||
+    element.hasAttribute("tabindex") ||
+    element.hasAttribute("onclick") ||
+    element.hasAttribute("contenteditable")
+  );
+}
+
+/**
  * Clip a rect to the viewport, returning null if nothing meaningful is left.
  */
 function cropToViewport(rect) {
@@ -136,6 +170,24 @@ function cropToViewport(rect) {
  * against, so there's no scroll-offset bookkeeping to get wrong.
  */
 function getVisibleRect(element) {
+  /**
+   * A box outside the viewport rules out every client rect inside it.
+   *
+   * This check needs no style lookup,
+   * so it runs before the costly checks.
+   *
+   * A box with no area goes on to the checks below,
+   * because its floated or positioned children can still show.
+   */
+  const bounds = element.getBoundingClientRect();
+  const hasArea = bounds.width > 0 && bounds.height > 0;
+  const outside =
+    bounds.bottom <= 0 ||
+    bounds.right <= 0 ||
+    bounds.top >= window.innerHeight ||
+    bounds.left >= window.innerWidth;
+  if (hasArea && outside) return null;
+
   const style = window.getComputedStyle(element);
   if (style.visibility !== "visible" || style.display === "none") return null;
   if (style.opacity === "0") return null;
@@ -204,22 +256,61 @@ function isReachable(element, rect) {
 }
 
 /**
- * Every element in the document, descending through open shadow roots.
- */
-function getAllElements(root, collected = []) {
-  for (const element of root.querySelectorAll("*")) {
-    collected.push(element);
-    if (element.shadowRoot) getAllElements(element.shadowRoot, collected);
-  }
-  return collected;
-}
-
-/**
  * The on-screen rect for an element, or null if the user can't get at it.
+ *
+ * The checks run from cheap to costly:
+ * - position against the viewport
+ * - computed style
+ * - inert ancestors
+ * - hit tests
  */
 function getReachableRect(element) {
   const rect = getVisibleRect(element);
-  return rect && isReachable(element, rect) ? rect : null;
+  if (!rect) return null;
+  if (element.closest("[inert]")) return null;
+  return isReachable(element, rect) ? rect : null;
+}
+
+/**
+ * Add the target for one candidate, if it has one.
+ */
+function addTarget(element, targets) {
+  if (isInteractive(element)) {
+    const rect = getReachableRect(element);
+    if (rect) targets.push({ element, rect });
+    return;
+  }
+
+  /**
+   * Custom switches and checkboxes hide the real control
+   * and style its label instead,
+   * so the label's box stands in for the control's.
+   *
+   * The lookup goes from label to control,
+   * because `control.labels` scans the whole document.
+   */
+  const control = element.control;
+  if (!control || !isInteractive(control)) return;
+  if (getReachableRect(control)) return;
+
+  const rect = getReachableRect(element);
+  if (rect) targets.push({ element: control, rect });
+}
+
+/**
+ * Visit every element in `elements`, descending through open shadow roots.
+ *
+ * The loop reads the collection in place,
+ * because a copy of 500,000 elements costs more than the scan.
+ */
+function collectTargets(elements, targets) {
+  for (let i = 0; i < elements.length; i++) {
+    const element = elements[i];
+    if (isCandidate(element)) addTarget(element, targets);
+
+    const shadowRoot = element.shadowRoot;
+    if (shadowRoot) collectTargets(shadowRoot.querySelectorAll("*"), targets);
+  }
 }
 
 /**
@@ -227,26 +318,13 @@ function getReachableRect(element) {
  */
 function findTargets() {
   const targets = [];
-
-  for (const element of getAllElements(document.documentElement)) {
-    if (isInteractive(element)) {
-      const rect = getReachableRect(element);
-      if (rect) targets.push({ element, rect });
-      continue;
-    }
-
-    // Custom switches and checkboxes hide the real control and style its
-    // label instead, so the label's box stands in for the control's. Going
-    // from label to control, because `control.labels` scans the whole
-    // document and would make this loop quadratic.
-    const control = element.control;
-    if (!control || !isInteractive(control)) continue;
-    if (getReachableRect(control)) continue;
-
-    const rect = getReachableRect(element);
-    if (rect) targets.push({ element: control, rect });
-  }
-
+  /**
+   * The document has a cached collection of all its elements,
+   * which is faster to read than a new `querySelectorAll` list.
+   *
+   * Shadow roots have no such collection.
+   */
+  collectTargets(document.getElementsByTagName("*"), targets);
   return targets;
 }
 
@@ -362,23 +440,6 @@ const BADGE_STYLES = `
     text-transform: uppercase;
     white-space: nowrap;
   }
-  .spinner {
-    animation: spin 0.6s linear infinite;
-    border: 2px solid rgba(251, 251, 251, 0.35);
-    border-radius: 50%;
-    border-top-color: #fbfbfb;
-    box-sizing: border-box;
-    display: block;
-    height: 12px;
-    width: 12px;
-  }
-  /* Transform-only, so the compositor keeps it turning while the main thread
-     is busy finding targets. */
-  @keyframes spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
 `;
 
 // How long a command's badge stays on screen once the command has finished.
@@ -395,8 +456,8 @@ const Badge = {
   timer: null,
 
   /**
-   * Show `text`, or a spinner when there is none yet. With `hold`, it stays
-   * until `hide()` is called; otherwise it fades after `BADGE_DURATION`.
+   * Show `text`. With `hold`, it stays until `hide()` is called;
+   * otherwise it fades after `BADGE_DURATION`.
    */
   show(text, { hold = false } = {}) {
     clearTimeout(this.timer);
@@ -417,13 +478,7 @@ const Badge = {
       shadow.append(style, this.label);
     }
 
-    if (text === null) {
-      const spinner = document.createElement("span");
-      spinner.className = "spinner";
-      this.label.replaceChildren(spinner);
-    } else {
-      this.label.textContent = text;
-    }
+    this.label.textContent = text;
     // Re-inserting closes the popover, so showing it again puts the badge
     // back on top of anything that entered the top layer since.
     document.documentElement.append(this.host);
@@ -483,11 +538,14 @@ const HintMode = {
       marker.className = "marker";
       marker.style.left = `${rect.left}px`;
       marker.style.top = `${rect.top}px`;
+      /**
+       * Nothing is typed yet, so plain text draws the hint.
+       * `render` adds a span for each character only once the user types.
+       */
+      marker.textContent = hints[index];
       shadow.append(marker);
 
-      const hint = { element, hint: hints[index], marker };
-      this.render(hint);
-      return hint;
+      return { element, hint: hints[index], marker };
     });
 
     document.documentElement.append(this.host);
@@ -670,14 +728,12 @@ function scrollToEdge(edge) {
  * reported by `event.key`, so `G` means shift+g).
  *
  * `run` returns false when the command had nothing to do, in which case no
- * badge is shown. A `slow` command blocks the main thread for long enough that
- * the badge spins until it's done.
+ * badge is shown.
  */
 const COMMANDS = {
   f: {
     label: "Jump",
     hold: true,
-    slow: true,
     run: () => HintMode.enter(),
   },
   gg: {
@@ -740,11 +796,8 @@ function execute(command) {
   Badge.show(command.label, { hold: command.hold });
 }
 
-// A slow command waiting for its spinner to paint.
-let pending = false;
-
 function onKeyDown(event) {
-  if (HintMode.active || pending) return;
+  if (HintMode.active) return;
   if (event.repeat) return;
   if (event.ctrlKey || event.altKey || event.metaKey) return;
   // Modifier and navigation keys aren't part of any sequence; ignore them
@@ -762,21 +815,13 @@ function onKeyDown(event) {
   event.preventDefault();
   event.stopImmediatePropagation();
 
-  if (!command.slow) {
-    execute(command);
-    return;
-  }
-
-  pending = true;
-  Badge.show(null, { hold: true });
-  // The timeout lands after the frame's paint; running any sooner would block
-  // the main thread before the spinner ever reached the screen.
-  requestAnimationFrame(() =>
-    setTimeout(() => {
-      pending = false;
-      execute(command);
-    }),
-  );
+  /**
+   * Hint mode runs inside this keydown,
+   * so its markers paint in the next frame.
+   *
+   * A spinner before the scan would cost a whole frame on every page.
+   */
+  execute(command);
 }
 
 window.addEventListener("keydown", onKeyDown, true);
