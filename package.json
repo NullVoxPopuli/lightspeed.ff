@@ -9,6 +9,7 @@
     "format": "prettier --write .",
     "lint": "pnpm dlx web-ext lint --source-dir=src",
     "package": "mkdir -p artifacts && rm -f artifacts/lightspeed.ff.zip && cd src && zip -qr -FS ../artifacts/lightspeed.ff.zip . -x '.*'",
+    "dev:firefox": "TMPDIR=$PWD/node_modules/.tmp pnpm dlx web-ext run --source-dir=src",
     "test": "playwright test",
     "bench": "node bench/run.js"
   },
